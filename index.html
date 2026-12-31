@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Strike Arena Online</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#101820;color:white;font-family:Arial,sans-serif;touch-action:none}canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 4px #000}#top{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:14px;background:#101820d9;padding:9px 13px;border:1px solid #60717b;border-radius:8px;white-space:nowrap;font-weight:bold;font-size:13px}
+#status{position:absolute;left:12px;bottom:12px;background:#101820d9;padding:9px 12px;border-radius:8px;font-size:13px}#ammo{position:absolute;right:15px;bottom:14px;font-size:24px;font-weight:bold}#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:25px}#notice{position:absolute;top:22%;left:50%;transform:translateX(-50%);font-size:22px;color:#ffd166;font-weight:bold}
+#panel{position:fixed;z-index:5;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#000b,#000e);padding:14px}.card{width:min(440px,100%);background:#17232d;border:1px solid #627583;border-radius:14px;padding:20px;text-align:center}.card h1{margin:0 0 8px;font-size:26px}.muted{color:#bdc9d1;font-size:13px;line-height:1.7}input,select{width:100%;padding:12px;margin:6px 0;background:#0d151c;color:#fff;border:1px solid #60717b;border-radius:8px;font-size:16px}button{border:0;border-radius:8px;padding:12px 18px;background:#e5a23b;color:#111;font-weight:bold;font-size:16px;margin:5px;cursor:pointer}button.secondary{background:#435664;color:white}#roomActions{display:flex;justify-content:center;flex-wrap:wrap}#lobby{display:none}#mobile{display:none;position:fixed;inset:0;pointer-events:none}.pad{position:absolute;bottom:20px;left:18px;width:120px;height:120px;border:2px solid #ffffff66;background:#ffffff20;border-radius:50%;pointer-events:auto}#nub{position:absolute;left:34px;top:34px;width:48px;height:48px;border-radius:50%;background:#ffffff70}.actions{position:absolute;right:14px;bottom:24px;display:flex;flex-direction:column;pointer-events:auto}.actions button{background:#ffffff42;color:white;border:1px solid #ffffff88;width:76px;padding:12px 4px;font-size:12px}
+</style>
+</head>
+<body>
+<div id="hud"><div id="top"><span>STRIKE ARENA ONLINE</span><span id="roomLabel">بدون اتاق</span><span id="players">0/10</span></div><div id="status">WASD حرکت · کلیک شلیک · R خشاب</div><div id="ammo">30 / 90</div><div id="cross">+</div><div id="notice"></div></div>
+<div id="panel"><div class="card" id="menu"><h1>STRIKE ARENA</h1><p class="muted">مسابقه آنلاین ۱۰ نفره · اتاق عمومی یا خصوصی</p><input id="nick" maxlength="16" placeholder="نام بازیکن" value="Player"><input id="serverUrl" placeholder="آدرس سرور (در صورت نیاز)" value=""><button id="connect">اتصال و نمایش اتاق‌ها</button><p class="muted" id="connectMsg">برای بازی آنلاین، سرور باید روی اینترنت میزبانی شده باشد.</p><div id="roomActions" style="display:none"><button id="public">ورود به اتاق عمومی</button><button id="create" class="secondary">ساخت اتاق خصوصی</button><input id="code" maxlength="6" placeholder="کد اتاق خصوصی"><button id="join" class="secondary">ورود با کد</button></div></div>
+<div class="card" id="lobby"><h1>لابی مسابقه</h1><p class="muted" id="lobbyInfo"></p><p id="roomCode" style="font-size:30px;letter-spacing:5px"></p><p class="muted" id="roster">در انتظار بازیکنان...</p><button id="startMatch">شروع مسابقه</button><button id="leave" class="secondary">خروج از اتاق</button></div></div>
+<div id="mobile"><div class="pad" id="joy"><div id="nub"></div></div><div class="actions"><button id="fire">FIRE</button><button id="reload">RELOAD</button><button id="jump">JUMP</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const $=id=>document.getElementById(id);let socket,joined=false,room='',isHost=false,started=false,ammo=30,reserve=90,reloading=false,kills=0;
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x8799a5);scene.fog=new THREE.Fog(0x8799a5,35,100);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,150);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xe0edff,0x514638,2));const sun=new THREE.DirectionalLight(0xffe5c0,2.1);sun.position.set(-15,25,10);sun.castShadow=true;scene.add(sun);
+const material=c=>new THREE.MeshStandardMaterial({color:c,roughness:.85});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),material(0x77766b));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+function box(x,y,z,w,h,d,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
+const stone=material(0xb5a58c),crate=material(0x80613d),metal=material(0x555e62);
+box(0,2,-27,58,4,1,stone);box(0,2,27,58,4,1,stone);box(-29,2,0,1,4,54,stone);box(29,2,0,1,4,54,stone);
+for(const [x,z,w,d] of [[-12,-12,10,2],[10,-12,12,2],[-12,13,12,2],[12,12,10,2],[0,0,2,14]])box(x,1.6,z,w,3.2,d,stone);
+for(const [x,z] of [[-20,-18],[-18,7],[-5,20],[19,-4],[19,18],[4,-20],[0,8]])box(x,.9,z,3,1.8,3,crate);
+for(const [x,z] of [[-7,-4],[7,4],[-20,0],[20,10],[3,-8]])box(x,.65,z,5,1.3,1.2,metal);
+const me={x:0,z:20,y:1.7,yaw:0,pitch:0,hp:100};camera.position.set(0,1.7,20);scene.add(camera);
+const gun=new THREE.Group();camera.add(gun);let gm=new THREE.Mesh(new THREE.BoxGeometry(.18,.2,.75),metal);gm.position.set(.32,-.27,-.65);gun.add(gm);let barrel=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,.65,10),material(0x202629));barrel.rotation.x=Math.PI/2;barrel.position.set(.32,-.2,-1.15);gun.add(barrel);
+const players=new Map();const playerGeo=new THREE.CapsuleGeometry(.38,.75,4,8);
+function makeAvatar(id,name,color){let g=new THREE.Group();let body=new THREE.Mesh(playerGeo,material(color));body.position.y=1.05;g.add(body);let head=new THREE.Mesh(new THREE.SphereGeometry(.24,12,10),material(0xc69a78));head.position.y=1.72;g.add(head);scene.add(g);players.set(id,{g,name,hp:100});}
+function clearAvatars(){for(const p of players.values())scene.remove(p.g);players.clear()}
+function updateRoster(list){$('players').textContent=list.length+'/10';$('roster').textContent=list.map(p=>p.name+(p.id===socket.id?' (تو)':'')).join(' · ');for(const p of list){if(p.id!==socket.id&&!players.has(p.id))makeAvatar(p.id,p.name,p.color||0x3d91c9)}for(const [id,p] of players)if(!list.some(x=>x.id===id)){scene.remove(p.g);players.delete(id)}}
+function setMsg(t){$('notice').textContent=t;setTimeout(()=>{if($('notice').textContent===t)$('notice').textContent=''},1200)}
+function connect(){let url=$('serverUrl').value.trim()||location.origin;if(!url.startsWith('http'))url='https://'+url;socket=io(url,{transports:['websocket','polling']});$('connectMsg').textContent='در حال اتصال...';
+socket.on('connect',()=>{$('connectMsg').textContent='وصل شد! نوع اتاق را انتخاب کن.';$('roomActions').style.display='flex';$('connect').style.display='none'});
+socket.on('connect_error',e=>{$('connectMsg').textContent='اتصال ناموفق: '+e.message+' — آدرس سرور را بررسی کن.'});
+socket.on('room:joined',d=>{joined=true;room=d.code;isHost=d.host==socket.id;$('menu').style.display='none';$('lobby').style.display='block';$('lobbyInfo').textContent=d.private?'اتاق خصوصی':'اتاق عمومی';$('roomCode').textContent=d.private?d.code:'PUBLIC';$('startMatch').style.display=isHost?'inline-block':'none';updateRoster(d.players);$('roomLabel').textContent=d.code});
+socket.on('room:update',d=>updateRoster(d.players));
+socket.on('game:start',d=>{started=true;$('panel').style.display='none';setMsg('MATCH STARTED');if(!('ontouchstart'in window))renderer.domElement.requestPointerLock()});
+socket.on('player:state',p=>{if(p.id===socket.id)return;let a=players.get(p.id);if(!a){makeAvatar(p.id,p.name,p.color||0x3d91c9);a=players.get(p.id)}a.g.position.set(p.x,0,p.z);a.g.rotation.y=p.yaw});
+socket.on('player:left',id=>{if(players.has(id)){scene.remove(players.get(id).g);players.delete(id)}});
+socket.on('player:shot',d=>{if(d.id!==socket.id)setMsg('شلیک از '+(players.get(d.id)?.name||'بازیکن'))});
+socket.on('game:hit',d=>{if(d.target===socket.id){me.hp=d.hp;$('status').textContent='HP '+me.hp+' · WASD حرکت · R خشاب';if(me.hp<=0)setMsg('YOU ARE DOWN')}});
+socket.on('game:kill',d=>{if(d.killer===socket.id){kills++;setMsg('TARGET DOWN')}})
+}
+$('connect').onclick=connect;
+$('public').onclick=()=>socket.emit('room:public',{name:$('nick').value||'Player'});
+$('create').onclick=()=>socket.emit('room:create',{name:$('nick').value||'Player'});
+$('join').onclick=()=>socket.emit('room:join',{name:$('nick').value||'Player',code:$('code').value.trim().toUpperCase()});
+$('startMatch').onclick=()=>socket.emit('game:start');$('leave').onclick=()=>{socket.emit('room:leave');location.reload()};
+socket?.on?.('room:error',m=>setMsg(m));
+let locked=false;renderer.domElement.addEventListener('click',()=>{if(started&&!isMobile)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
+document.addEventListener('mousemove',e=>{if(locked){me.yaw-=e.movementX*.0022;me.pitch=Math.max(-1.2,Math.min(1.2,me.pitch-e.movementY*.0022))}});
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyR')reload();if(e.code==='Space'&&me.y<=1.71)me.yv=6});addEventListener('keyup',e=>keys[e.code]=false);
+function reload(){if(reloading||ammo===30||reserve<=0)return;reloading=true;setTimeout(()=>{let n=Math.min(30-ammo,reserve);ammo+=n;reserve-=n;reloading=false;hudAmmo()},1000)}
+function hudAmmo(){$('ammo').textContent=ammo+' / '+reserve}
+function shoot(){if(!started||reloading||!socket)return;if(ammo<=0){setMsg('PRESS R');return}ammo--;hudAmmo();socket.emit('player:shoot',{yaw:me.yaw,pitch:me.pitch});gun.position.z=.08;setTimeout(()=>gun.position.z=0,60)}
+renderer.domElement.addEventListener('mousedown',e=>{if(e.button===0&&locked)shoot()});
+const isMobile=('ontouchstart'in window)||navigator.maxTouchPoints>0;if(isMobile)$('mobile').style.display='block';$('fire').ontouchstart=e=>{e.preventDefault();shoot()};$('reload').onclick=reload;$('jump').onclick=()=>{if(me.y<=1.71)me.yv=6};
+let joy={x:0,y:0};const pad=$('joy'),nub=$('nub');pad.addEventListener('touchmove',e=>{e.preventDefault();let r=pad.getBoundingClientRect(),t=e.touches[0],dx=t.clientX-r.left-r.width/2,dy=t.clientY-r.top-r.height/2,l=Math.hypot(dx,dy)||1;dx*=Math.min(1,43/l);dy*=Math.min(1,43/l);joy.x=dx/43;joy.y=dy/43;nub.style.transform=`translate(${dx}px,${dy}px)`},{passive:false});pad.addEventListener('touchend',()=>{joy.x=joy.y=0;nub.style.transform=''});
+let tx=null,ty=null;renderer.domElement.addEventListener('touchstart',e=>{if(e.touches.length===1){tx=e.touches[0].clientX;ty=e.touches[0].clientY}},{passive:true});renderer.domElement.addEventListener('touchmove',e=>{if(isMobile&&tx!==null){let t=e.touches[0];me.yaw-=(t.clientX-tx)*.006;me.pitch=Math.max(-1.2,Math.min(1.2,me.pitch-(t.clientY-ty)*.006));tx=t.clientX;ty=t.clientY}},{passive:true});renderer.domElement.addEventListener('touchend',()=>tx=ty=null);
+me.yv=0;let lastSend=0;const clock=new THREE.Clock();
+function loop(){requestAnimationFrame(loop);let dt=Math.min(clock.getDelta(),.04);if(started){let f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y,r=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x,l=Math.hypot(f,r)||1;f/=Math.max(1,l);r/=Math.max(1,l);let dx=(-Math.sin(me.yaw)*f+Math.cos(me.yaw)*r)*7*dt,dz=(-Math.cos(me.yaw)*f-Math.sin(me.yaw)*r)*7*dt;if(Math.abs(me.x+dx)<27)me.x+=dx;if(Math.abs(me.z+dz)<25)me.z+=dz;me.yv-=16*dt;me.y+=me.yv*dt;if(me.y<1.7){me.y=1.7;me.yv=0}camera.position.set(me.x,me.y,me.z);camera.rotation.order='YXZ';camera.rotation.y=me.yaw;camera.rotation.x=me.pitch;let now=performance.now();if(socket?.connected&&now-lastSend>50){socket.emit('player:move',{x:me.x,z:me.z,yaw:me.yaw});lastSend=now}}renderer.render(scene,camera)}loop();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
